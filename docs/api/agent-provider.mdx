@@ -1,0 +1,105 @@
+---
+title: AgentProvider
+description: "The single React provider that wires everything together."
+---
+
+```tsx
+import { AgentProvider } from "@wisp/react";
+```
+
+```tsx
+<AgentProvider
+  endpoint="/api/agent"
+  storage="localStorage"
+  sessionId="default"
+  onError={(err) => toast.error(err.message)}
+>
+  {children}
+</AgentProvider>
+```
+
+## Props
+
+<ResponseField name="endpoint" type="string" default="/api/agent">
+  Where to POST messages. The handler at this path must be created with `createAgentRoute`
+  (App Router) or `createAgentRouteLegacy` (Pages Router).
+</ResponseField>
+
+<ResponseField name="storage" type='"memory" | "session" | "localStorage" | StorageAdapter' default='"memory"'>
+  Where to persist the conversation thread. See [Storage](/api/storage) for details.
+</ResponseField>
+
+<ResponseField name="sessionId" type="string" default='"default"'>
+  Identifies the thread within the storage adapter. Use one per conversation. Changing this
+  after mount is a no-op (React state ownership) — unmount/remount with a different `key`
+  to start fresh.
+</ResponseField>
+
+<ResponseField name="fetch" type="typeof fetch">
+  Inject a custom fetch (for testing, instrumentation, retry middleware). Defaults to
+  `globalThis.fetch`.
+</ResponseField>
+
+<ResponseField name="headers" type="Record<string, string>">
+  Extra headers sent on every agent request (e.g. `{ "x-org-id": "..." }`).
+</ResponseField>
+
+<ResponseField name="onError" type="(err: Error) => void">
+  Called for loop-level errors (network failures, max-steps, provider 5xx). Tool failures
+  stay inside the conversation and never reach this callback. See [Errors](/concepts/errors).
+</ResponseField>
+
+## Behavior
+
+- Mints one Zustand store per provider instance (survives StrictMode double-invoke).
+- Hydrates from `storage.load(sessionId)` on mount.
+- Saves to `storage.save(sessionId, messages)` only when `messages` actually changes
+  (token streaming does not trigger saves).
+- Provides context for `useChat`, `useAgent`, `useCommand`, `<AgentBubble>`, and `<AgentChat>`.
+
+## Common patterns
+
+### Per-user thread
+
+```tsx
+<AgentProvider
+  endpoint="/api/agent"
+  storage="localStorage"
+  sessionId={`user_${user.id}`}
+>
+```
+
+### Multiple chats per user
+
+```tsx
+<AgentProvider key={chatId} sessionId={chatId} storage="localStorage">
+```
+
+The `key` forces a fresh provider when `chatId` changes.
+
+### Server-backed storage
+
+```tsx
+import { remoteStorage } from "@/lib/agent-storage";
+<AgentProvider storage={remoteStorage} sessionId={user.id}>
+```
+
+### Headerful requests
+
+```tsx
+<AgentProvider
+  endpoint="/api/agent"
+  headers={{ "x-trace-id": traceId, authorization: `Bearer ${token}` }}
+>
+```
+
+## Children must be inside
+
+`useChat`, `useAgent`, `useCommand` all throw if called outside an `<AgentProvider>`. Wrap
+once near the root.
+
+## See also
+
+- [`useChat`](/api/use-chat) — read messages, send new ones, stream
+- [`useAgent`](/api/use-agent) — context manipulation
+- [`useCommand`](/api/use-command) — invoke a slash command imperatively

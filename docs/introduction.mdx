@@ -1,0 +1,61 @@
+---
+title: Introduction
+description: "Drop-in AI agents for React and Next.js."
+---
+
+**wisp** is an SDK for adding an AI agent to a React or Next.js app. You define your app's
+capabilities as type-safe **commands**, drop in a **provider** and a **chat bubble**, and the
+agent uses the LLM (OpenAI or Anthropic) to call those commands on the user's behalf.
+
+```tsx
+defineCommand({
+  name: "createTask",
+  description: "Create a new task",
+  params: z.object({ title: z.string() }),
+  handler: async ({ title }) => db.task.create({ data: { title } }),
+});
+```
+
+```tsx
+<AgentProvider endpoint="/api/agent">
+  {children}
+  <AgentBubble />
+</AgentProvider>
+```
+
+That's the entire surface. The user clicks the bubble, types "add a task to call the dentist
+tomorrow," and the agent calls `createTask` on your server with the right arguments.
+
+## Why wisp
+
+- **One install, one provider wrap, one component.** No glue code to write.
+- **Type-safe commands.** Zod schemas in, JSON Schema out, full TS inference end-to-end.
+- **Streaming and tool-calling, hand-rolled.** No dependency on the Vercel AI SDK or
+  any other agent SDK — wisp owns the loop. Smaller bundles, fewer abstractions.
+- **OpenAI + Anthropic out of the box.** Same code, swap one config field.
+- **Themeable UI via CSS variables.** No Tailwind required to consume.
+- **App Router + Pages Router.**
+
+## What wisp is not
+
+- Not a hosted service. SDK only — bring your own API key.
+- Not an auth solution — pair with Clerk / NextAuth / etc.
+- Not a vector DB / RAG pipeline — plug in your own retrieval inside a command handler.
+- Not multi-agent orchestration. One agent per app, in v1.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="bolt" href="/quickstart">
+    Five minutes from npm install to a working agent.
+  </Card>
+  <Card title="Core Concepts" icon="book" href="/concepts/commands">
+    Commands, context, memory, streaming.
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/define-command">
+    Every prop, every return type, every option.
+  </Card>
+  <Card title="Recipes" icon="utensils" href="/recipes/task-manager">
+    Three real-world apps, end-to-end.
+  </Card>
+</CardGroup>

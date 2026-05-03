@@ -1,0 +1,196 @@
+---
+title: Task manager
+description: "Add, list, complete, delete tasks via natural language."
+---
+
+The full source for this recipe is in [`examples/task-manager-demo`](https://github.com/your-org/wisp/tree/main/examples/task-manager-demo).
+
+## What you're building
+
+A Next.js App Router app where the user can manage tasks by talking to an AI. The agent
+gets four tools: `createTask`, `listTasks`, `completeTask`, `deleteTask`. The list updates
+after each agent turn.
+
+## Step 1 — the data layer
+
+Any persistence works. For the demo we use an in-memory `Map`:
+
+```ts lib/tasks.ts
+export interface Task {
+  id: string;
+  title: string;
+  status: "open" | "done";
+  dueDate?: string;
+  createdAt: string;
+}
+
+const tasks = new Map<string, Task>();
+
+export function createTask(input: { title: string; dueDate?: string }): Task {
+  const id = `t_${Math.random().toString(36).slice(2, 10)}`;
+  const task: Task = {
+    id, title: input.title, status: "open",
+    createdAt: new Date().toISOString(),
+    ...(input.dueDate && { dueDate: input.dueDate }),
+  };
+  tasks.set(id, task);
+  return task;
+}
+
+export function listTasks(filter?: "open" | "done"): Task[] {
+  const all = [...tasks.values()];
+  return filter ? all.filter((t) => t.status === filter) : all;
+}
+
+export function completeTask(id: string): Task | null {
+  const task = tasks.get(id);
+  if (!task) return null;
+  task.status = "done";
+  return task;
+}
+
+export function deleteTask(id: string): boolean {
+  return tasks.delete(id);
+}
+```
+
+Swap for Prisma / Drizzle / Supabase / your-thing-here in production.
+
+## Step 2 — the commands
+
+```ts lib/agent-commands.ts
+import { defineCommand } from "@wisp/core";
+import { z } from "zod";
+import { completeTask, createTask, deleteTask, listTasks } from "./tasks";
+
+export const commands = [
+  defineCommand({
+    name: "createTask",
+    description:
+      "Create a new task. Use this whenever the user wants to add or remember something to do.",
+    params: z.object({
+      title: z.string().min(1).describe("Short title of the task"),
+      dueDate: z.string().optional().describe("ISO 8601 date — resolve 'tomorrow' to a real date"),
+    }),
+    handler: async ({ title, dueDate }) => createTask({ title, ...(dueDate && { dueDate }) }),
+  }),
+
+  defineCommand({
+    name: "listTasks",
+    description: "List the user's tasks.",
+    params: z.object({ status: z.enum(["open", "done", "all"]).default("all") }),
+    slash: "/tasks",
+    handler: async ({ status }) => ({
+      items: listTasks(status === "all" ? undefined : status),
+    }),
+  }),
+
+  defineCommand({
+    name: "completeTask",
+    description: "Mark a task as done. Use the exact id from listTasks.",
+    params: z.object({ id: z.string() }),
+    handler: async ({ id }) => {
+      const task = completeTask(id);
+      return task ? { ok: true, task } : { ok: false, error: "not_found" };
+    },
+  }),
+
+  defineCommand({
+    name: "deleteTask",
+    description: "Delete a task entirely.",
+    params: z.object({ id: z.string() }),
+    handler: async ({ id }) => ({ ok: deleteTask(id), id }),
+  }),
+];
+```
+
+Note the `description` text — it nudges the model toward calling `listTasks` before
+`completeTask` so it has a real id.
+
+## Step 3 — the route
+
+```ts app/api/agent/route.ts
+import { openai } from "@wisp/core";
+import { createAgentRoute } from "@wisp/next";
+import { commands } from "@/lib/agent-commands";
+
+export const { POST } = createAgentRoute({
+  llm: openai({ apiKey: process.env.OPENAI_API_KEY!, model: "gpt-4o-mini" }),
+  commands,
+  systemPrompt:
+    "You are a friendly task-manager assistant. Use the provided tools to manage the user's tasks. Be concise — confirm what you did in one sentence.",
+});
+
+export const runtime = "nodejs";
+```
+
+## Step 4 — the UI
+
+```tsx app/providers.tsx
+"use client";
+import { AgentProvider, AgentBubble } from "@wisp/react";
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <AgentProvider endpoint="/api/agent" storage="localStorage" sessionId="demo">
+      {children}
+      <AgentBubble label="Ask the task agent" />
+    </AgentProvider>
+  );
+}
+```
+
+```tsx app/layout.tsx
+import "./globals.css";
+import { Providers } from "./providers";
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body><Providers>{children}</Providers></body>
+    </html>
+  );
+}
+```
+
+```tsx app/TaskList.tsx
+"use client";
+import { useEffect, useState } from "react";
+import { useChat } from "@wisp/react";
+import type { Task } from "@/lib/tasks";
+
+export function TaskList() {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const { messages } = useChat();
+
+  // Re-fetch whenever the chat thread grows — cheap signal that the agent did something.
+  useEffect(() => {
+    fetch("/api/tasks", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => setTasks(d.items));
+  }, [messages.length]);
+
+  return (
+    <ul>
+      {tasks.map((t) => (
+        <li key={t.id} style={{ textDecoration: t.status === "done" ? "line-through" : "none" }}>
+          {t.title}{t.dueDate && ` — ${t.dueDate}`}
+        </li>
+      ))}
+    </ul>
+  );
+}
+```
+
+## Try it
+
+```
+echo "OPENAI_API_KEY=sk-..." > .env.local
+pnpm dev
+```
+
+Then say: *"Add a task to call the dentist tomorrow."* Watch the agent call `createTask`
+with the right title and a real ISO date for tomorrow, then the list refreshes.
+
+Try also: *"What's on my list?"* (calls `listTasks`), *"Mark the dentist one as done"*
+(the agent calls `listTasks` first to find the id, then `completeTask`).

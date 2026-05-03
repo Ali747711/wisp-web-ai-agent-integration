@@ -1,0 +1,102 @@
+---
+title: Errors
+description: "What throws, what streams back as a tool result, and how the LLM handles each."
+---
+
+wisp distinguishes two kinds of failure:
+
+1. **Tool-level failures** — a command's args don't validate, or its handler throws. These
+   become `tool_result` messages with `isError: true`. The LLM gets a structured error and
+   can apologize or pick a different tool. **They never abort the agent loop.**
+2. **Loop-level failures** — the LLM provider returned 500, the network died, the
+   `maxSteps` guard triggered. These produce an `error` event followed by `done({ reason: "error" })`.
+   The client surfaces them via `useChat().error`.
+
+## Tool failures (the common case)
+
+```ts
+defineCommand({
+  name: "delete",
+  description: "Delete an item",
+  params: z.object({ id: z.string() }),
+  handler: async ({ id }) => {
+    const item = await db.item.findUnique({ where: { id } });
+    if (!item) throw new Error(`No item with id ${id}.`);
+    await db.item.delete({ where: { id } });
+    return { ok: true };
+  },
+});
+```
+
+If the model passes a bad id, your `throw` becomes:
+
+```json
+{ "role": "tool", "name": "delete", "isError": true,
+  "result": { "error": "No item with id xyz.", "code": "UNKNOWN" } }
+```
+
+The LLM sees this and typically replies *"Sorry — that item doesn't exist. Want me to list
+the current items?"* — without you writing a line of UI for it.
+
+### Tip: structured errors
+
+Throwing an `Error` works, but a structured return value gives the model more to work with:
+
+```ts
+handler: async ({ id }) => {
+  const item = await db.item.findUnique({ where: { id } });
+  if (!item) {
+    return { ok: false, error: "not_found", id, hint: "Call listItems() to see available ids." };
+  }
+  // ...
+};
+```
+
+The model reads the `hint` field and follows the suggestion.
+
+## Loop failures
+
+These come from the LLM adapter or the loop itself. Subclasses of `WispError`:
+
+| Class | When |
+|---|---|
+| `LLMProviderError` | The provider returned a non-2xx HTTP response, or the network failed. |
+| `MaxStepsExceededError` | The agent looped more than `maxSteps` (default 10) without producing a final answer. |
+| `CommandNotFoundError` | The model called a tool name that wasn't registered. (Should never happen — but guards a bug in the provider's tool-call format.) |
+| `CommandValidationError` | (Internal) — surfaces as a tool-result `isError: true`, see above. |
+
+Every `WispError` includes a `code` and a `hint`:
+
+```
+[openai] HTTP 401: Incorrect API key.
+
+Hint: Check your OPENAI_API_KEY.
+```
+
+## Surfacing errors to users
+
+```tsx
+<AgentProvider
+  endpoint="/api/agent"
+  onError={(err) => toast.error(err.message)}
+>
+```
+
+`onError` fires for loop-level errors only — tool failures stay inside the conversation.
+
+## Aborting vs erroring
+
+A user-initiated `abort()` does **not** trigger `onError`. The hook just sees `isStreaming`
+flip back to `false`. If you need to know the difference, listen for the `error` event on
+the agent transport directly.
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="API: WispError" icon="code" href="/api/types">
+    Error class hierarchy.
+  </Card>
+  <Card title="Recipes" icon="book-open" href="/recipes/task-manager">
+    See errors handled in real apps.
+  </Card>
+</CardGroup>

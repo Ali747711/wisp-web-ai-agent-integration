@@ -1,0 +1,28 @@
+{
+  "name": "task-manager-demo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "wisp example: a task manager with a built-in AI agent",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@wisp/core": "workspace:*",
+    "@wisp/next": "workspace:*",
+    "@wisp/react": "workspace:*",
+    "next": "^15.0.0",
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0",
+    "zod": "^3.22.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/react": "^18.2.0",
+    "@types/react-dom": "^18.2.0",
+    "typescript": "^5.4.0"
+  }
+}

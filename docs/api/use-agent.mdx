@@ -1,0 +1,88 @@
+---
+title: useAgent
+description: "Manipulate context — the per-turn data sent with every message."
+---
+
+```ts
+import { useAgent } from "@wisp/react";
+```
+
+## Signature
+
+```ts
+function useAgent(): {
+  context: CommandContext;
+  setContext: (updater: CommandContext | ((prev: CommandContext) => CommandContext)) => void;
+  patchContext: (partial: CommandContext) => void;
+  abort: () => void;
+};
+```
+
+## Return value
+
+<ResponseField name="context" type="CommandContext">
+  The current client-side context object. Sent with every agent request and forwarded to
+  every command handler (after server-side merging).
+</ResponseField>
+
+<ResponseField name="setContext" type="(updater) => void">
+  Replace the entire context. Accepts an object or an updater function `(prev) => next`.
+</ResponseField>
+
+<ResponseField name="patchContext" type="(partial) => void">
+  Shallow-merge `partial` into the current context. The most common API.
+</ResponseField>
+
+<ResponseField name="abort" type="() => void">
+  Stop reporting in-flight state in the store. (Same as `useChat().abort()` for the UI side
+  — does not cancel the server-side request unless paired with the chat abort.)
+</ResponseField>
+
+## Example: track current page
+
+```tsx
+function PageWithContext({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const agent = useAgent();
+
+  useEffect(() => {
+    agent.patchContext({ currentPage: pathname });
+  }, [pathname, agent]);
+
+  return <>{children}</>;
+}
+```
+
+## Example: track table selection
+
+```tsx
+function DataTable() {
+  const agent = useAgent();
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    agent.patchContext({ selectedRowIds: selectedIds });
+  }, [selectedIds, agent]);
+
+  // ... render the table ...
+}
+```
+
+Now any command can read `ctx.selectedRowIds`.
+
+## Example: reset context
+
+```tsx
+const { setContext } = useAgent();
+setContext({});            // wipe everything
+setContext({ userId });    // start fresh with one field
+```
+
+## Reading server-merged context
+
+The `context` field on `useAgent` reflects only what the *client* has set. The server's
+`context` callback can add or override fields before handlers see them — that's not visible
+on the client (and shouldn't be — that's where auth lives).
+
+If your handler needs to confirm what context it received, return a debug field from the
+handler and inspect the tool result in the chat.

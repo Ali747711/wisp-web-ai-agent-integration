@@ -1,0 +1,89 @@
+{
+  "$schema": "https://mintlify.com/schema.json",
+  "name": "wisp",
+  "logo": {
+    "dark": "/logo/dark.svg",
+    "light": "/logo/light.svg"
+  },
+  "favicon": "/favicon.svg",
+  "colors": {
+    "primary": "#6366f1",
+    "light": "#818cf8",
+    "dark": "#4f46e5",
+    "anchors": { "from": "#6366f1", "to": "#a78bfa" }
+  },
+  "topbarLinks": [
+    { "name": "GitHub", "url": "https://github.com/your-org/wisp" }
+  ],
+  "topbarCtaButton": {
+    "name": "Get Started",
+    "url": "/quickstart"
+  },
+  "anchors": [
+    {
+      "name": "API Reference",
+      "icon": "code",
+      "url": "api"
+    },
+    {
+      "name": "Recipes",
+      "icon": "book-open",
+      "url": "recipes"
+    }
+  ],
+  "navigation": [
+    {
+      "group": "Get Started",
+      "pages": ["introduction", "quickstart"]
+    },
+    {
+      "group": "Core Concepts",
+      "pages": [
+        "concepts/commands",
+        "concepts/context",
+        "concepts/memory",
+        "concepts/streaming",
+        "concepts/errors"
+      ]
+    },
+    {
+      "group": "API — @wisp/core",
+      "pages": [
+        "api/define-command",
+        "api/create-agent",
+        "api/providers",
+        "api/storage",
+        "api/types"
+      ]
+    },
+    {
+      "group": "API — @wisp/react",
+      "pages": [
+        "api/agent-provider",
+        "api/agent-bubble",
+        "api/agent-chat",
+        "api/use-chat",
+        "api/use-agent",
+        "api/use-command"
+      ]
+    },
+    {
+      "group": "API — @wisp/next",
+      "pages": [
+        "api/create-agent-route",
+        "api/create-agent-route-legacy"
+      ]
+    },
+    {
+      "group": "Recipes",
+      "pages": [
+        "recipes/task-manager",
+        "recipes/support-bot",
+        "recipes/dashboard"
+      ]
+    }
+  ],
+  "footerSocials": {
+    "github": "https://github.com/your-org/wisp"
+  }
+}

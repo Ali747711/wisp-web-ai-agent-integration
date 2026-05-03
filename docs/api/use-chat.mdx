@@ -1,0 +1,128 @@
+---
+title: useChat
+description: "Read messages, send new ones, observe streaming."
+---
+
+```ts
+import { useChat } from "@wisp/react";
+```
+
+## Signature
+
+```ts
+function useChat(): {
+  messages: Message[];
+  streamingText: string;
+  isStreaming: boolean;
+  error: Error | null;
+  send: (input: string | Message) => Promise<void>;
+  clear: () => void;
+  abort: () => void;
+};
+```
+
+## Return value
+
+<ResponseField name="messages" type="Message[]">
+  All canonical messages in the thread (user, assistant, tool). Excludes the in-flight
+  buffer.
+</ResponseField>
+
+<ResponseField name="streamingText" type="string">
+  The assistant's in-flight text buffer. Empty when not streaming. Replaced with the
+  canonical message in `messages` when the turn ends.
+</ResponseField>
+
+<ResponseField name="isStreaming" type="boolean">
+  `true` while a request is in flight (from `send` until `done`).
+</ResponseField>
+
+<ResponseField name="error" type="Error | null">
+  Most recent loop-level error. Cleared when the next `send` starts. See [Errors](/concepts/errors).
+</ResponseField>
+
+<ResponseField name="send" type="(input: string | Message) => Promise<void>">
+  Send a new user message. Pass a string for a plain text message, or a full `Message`
+  object for advanced cases. Resolves when the streaming completes (or errors).
+</ResponseField>
+
+<ResponseField name="clear" type="() => void">
+  Wipe `messages`, `error`, and any in-flight buffers. Does not abort an in-flight request
+  — combine with `abort()` if needed.
+</ResponseField>
+
+<ResponseField name="abort" type="() => void">
+  Cancel the in-flight request. The fetch is aborted, the route handler observes the abort,
+  and the agent loop / handler are cancelled server-side.
+</ResponseField>
+
+## Example: minimal headless chat
+
+```tsx
+function Chat() {
+  const { messages, send, isStreaming, streamingText } = useChat();
+  const [input, setInput] = useState("");
+
+  return (
+    <>
+      <ul>
+        {messages.map((m, i) => (
+          <li key={i}>
+            <strong>{m.role}:</strong> {(m as { content: string }).content}
+          </li>
+        ))}
+        {isStreaming && streamingText && (
+          <li><em>{streamingText}…</em></li>
+        )}
+      </ul>
+      <form onSubmit={(e) => { e.preventDefault(); void send(input); setInput(""); }}>
+        <input value={input} onChange={(e) => setInput(e.target.value)} disabled={isStreaming} />
+        <button disabled={isStreaming || !input.trim()}>Send</button>
+      </form>
+    </>
+  );
+}
+```
+
+## Example: send + auto-clear
+
+```tsx
+function NewSearchButton() {
+  const { clear, send } = useChat();
+  return (
+    <button onClick={() => { clear(); void send("List my open tasks"); }}>
+      Reset and re-list
+    </button>
+  );
+}
+```
+
+## Example: cancel on unmount
+
+```tsx
+useEffect(() => () => abort(), []);
+```
+
+(`useChat` already does this internally — but if you have your own per-component lifecycle,
+you can hook in.)
+
+## Performance
+
+`useChat` re-renders on every store change — including text deltas during streaming. If
+you only need `messages` and never the live buffer, render the streaming part as a separate
+component to avoid re-rendering the whole list:
+
+```tsx
+function MessageList() {
+  const { messages } = useChat();
+  // re-renders only when messages array identity changes (per turn)
+  return <>{messages.map(...)}</>;
+}
+
+function StreamingBubble() {
+  const { isStreaming, streamingText } = useChat();
+  // re-renders on every text delta, but it's a tiny component
+  if (!isStreaming || !streamingText) return null;
+  return <div>{streamingText}</div>;
+}
+```

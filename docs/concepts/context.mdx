@@ -1,0 +1,98 @@
+---
+title: Context
+description: "Pass per-request data — user id, current page, selection — into every command."
+---
+
+The agent doesn't know who the user is, what page they're on, or what they have selected. **Context** is how you tell it. Context flows from two places into every command handler:
+
+1. **Server-side**: a function on `createAgentRoute` builds context from the incoming `Request` (auth, headers, cookies).
+2. **Client-side**: `useAgent().setContext(...)` sets fields the UI knows about (current route, selected items).
+
+Both are merged and passed to your handler as the second argument.
+
+## Server context (auth, request data)
+
+```ts app/api/agent/route.ts
+export const { POST } = createAgentRoute({
+  llm,
+  commands,
+  context: async (req, clientContext) => ({
+    ...clientContext,
+    userId: await getUserIdFromCookie(req),
+    org: req.headers.get("x-org-id"),
+  }),
+});
+```
+
+The server's fields are merged on top of the client's, so a malicious client can't spoof
+`userId` — the server overwrites it.
+
+## Client context (page state, selection)
+
+Anywhere inside `<AgentProvider>`, set context as it changes:
+
+```tsx
+function DashboardPage() {
+  const agent = useAgent();
+  const selectedRows = useTableSelection();
+
+  useEffect(() => {
+    agent.setContext({
+      currentPage: "dashboard",
+      selectedRowIds: selectedRows.map((r) => r.id),
+    });
+  }, [selectedRows, agent]);
+
+  return <Table />;
+}
+```
+
+The next message the user sends will include this context in the request body. The server
+context callback merges it with auth data and forwards the merged object to every command handler.
+
+## Reading context in a handler
+
+```ts
+defineCommand({
+  name: "deleteSelected",
+  description: "Delete the currently selected rows",
+  params: z.object({}),
+  handler: async (_args, ctx) => {
+    const ids = ctx.selectedRowIds as string[];
+    return await db.row.deleteMany({ where: { id: { in: ids } } });
+  },
+});
+```
+
+`ctx` is typed `CommandContext = Record<string, unknown>` — narrow it inside the handler.
+A future version may type `ctx` per-route via a generic, but for v1 it's stringly-keyed.
+
+## When *not* to use context
+
+- For things the LLM should reason about. If the user is asking the agent to *find* the right
+  row, don't put the row in context — let the agent ask `listRows`.
+- For volatile state that changes faster than the agent loop runs. Context is a snapshot at
+  send time, not live.
+
+## Patching vs replacing
+
+`setContext` replaces the entire context. `patchContext` shallow-merges:
+
+```ts
+const agent = useAgent();
+agent.patchContext({ currentPage: "/dash" });   // keeps existing fields
+agent.setContext({ currentPage: "/dash" });     // wipes everything else
+```
+
+In most apps you want `patchContext`.
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Memory" icon="database" href="/concepts/memory">
+    How the conversation thread is stored across reloads.
+  </Card>
+  <Card title="API: useAgent" icon="code" href="/api/use-agent">
+    Hook signature and return type.
+  </Card>
+</CardGroup>

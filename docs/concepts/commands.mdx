@@ -1,0 +1,114 @@
+---
+title: Commands
+description: "How wisp turns your server functions into LLM tools."
+---
+
+A **command** is a typed function the agent can call. You declare its name, description, and parameters with Zod; wisp converts the schema to JSON Schema and exposes it to the LLM as a tool. When the model decides to call it, wisp validates the arguments, runs your handler on the server, and feeds the result back into the conversation so the model can continue.
+
+## Anatomy
+
+```ts
+defineCommand({
+  name: "createTask",          // unique identifier; sent to the LLM as the tool name
+  description: "Create a task", // shown to the LLM — be specific
+  params: z.object({            // Zod schema; .describe() each field
+    title: z.string().describe("The task title"),
+  }),
+  slash: "/createTask",         // optional: bypasses the LLM
+  handler: async (args, ctx) => {
+    return await db.task.create({ data: { title: args.title } });
+  },
+});
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `name` | yes | Must match `/^[a-zA-Z_][a-zA-Z0-9_]*$/`. Most LLM providers reject hyphens or spaces. |
+| `description` | yes | Plain English. The LLM uses this to decide when to call. |
+| `params` | yes | Any `ZodSchema`. Validated server-side before `handler` runs. |
+| `slash` | no | If set, users can invoke directly via `useCommand` or by typing `/<slash>`. |
+| `handler` | yes | Runs on the server. Receives validated `args` and the request `ctx`. |
+
+## Writing good descriptions
+
+The single biggest lever for accuracy is what you put in `description` and `.describe()`. The LLM reads these *every turn*. Compare:
+
+<Warning>
+**Bad:**
+```ts
+description: "Updates a record."
+params: z.object({ id: z.string() })
+```
+The model has no idea what record, when to call, or what shape `id` should take.
+</Warning>
+
+<Check>
+**Good:**
+```ts
+description: "Mark a task as done. Use this when the user says 'finished X' or 'done with Y'."
+params: z.object({
+  id: z.string().describe("The exact task id from listTasks. If you don't have one, call listTasks first."),
+})
+```
+The model now knows the trigger phrase, the prerequisite (call `listTasks` first), and the format.
+</Check>
+
+## Slash commands
+
+Setting `slash: "/tasks"` does two things:
+
+1. Lets users type `/tasks` in the chat to invoke directly (the LLM is bypassed).
+2. Lets your code call it imperatively from a component:
+
+```tsx
+const { invoke } = useCommand("listTasks");
+await invoke({ status: "open" });
+```
+
+Use slash commands for **deterministic, frequent** actions — think "search," "filter," "navigate." Keep the LLM-driven path for ambiguous, conversational requests.
+
+## Type safety end to end
+
+`defineCommand` infers the handler's `args` type from your Zod schema:
+
+```ts
+defineCommand({
+  name: "ship",
+  description: "Ship something",
+  params: z.object({
+    weight: z.number().positive(),
+    address: z.string(),
+  }),
+  handler: async ({ weight, address }) => {
+    //          ^? { weight: number; address: string }
+    return null;
+  },
+});
+```
+
+If you forget to handle a field, or the LLM passes the wrong type (rare with modern models, but happens), the validation step catches it before your handler sees the bad data. Validation failures become a `tool_result` message marked `isError: true` — the LLM gets the error and can apologize or pick a different tool.
+
+## Where to put the heavy work
+
+The handler runs **on the server**, so you can:
+
+- Hit your database directly
+- Call internal microservices
+- Use server-only env vars and secrets
+- Read cookies / auth from `ctx`
+
+What you should *not* do:
+
+- Long-running tasks (>10s). The LLM will be waiting. Kick off a job and return its ID.
+- Anything that mutates without confirmation when the user asked something ambiguous. Have the handler return a structured "are you sure?" payload and let the LLM ask.
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Context" icon="user" href="/concepts/context">
+    Pass per-request data (userId, page, selection) into every handler.
+  </Card>
+  <Card title="API: defineCommand" icon="code" href="/api/define-command">
+    Full signature and edge cases.
+  </Card>
+</CardGroup>

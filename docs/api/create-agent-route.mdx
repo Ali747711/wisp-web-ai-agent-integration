@@ -1,0 +1,108 @@
+---
+title: createAgentRoute
+description: "Next.js App Router handler that streams agent events as SSE."
+---
+
+```ts
+import { createAgentRoute } from "@wisp/next";
+```
+
+Mount as `app/api/agent/route.ts`:
+
+```ts app/api/agent/route.ts
+import { openai } from "@wisp/core";
+import { createAgentRoute } from "@wisp/next";
+import { commands } from "@/lib/agent-commands";
+
+export const { POST } = createAgentRoute({
+  llm: openai({ apiKey: process.env.OPENAI_API_KEY!, model: "gpt-4o-mini" }),
+  commands,
+});
+
+export const runtime = "nodejs";
+```
+
+## Signature
+
+```ts
+function createAgentRoute(config: {
+  llm: LLMProvider;
+  commands: readonly Command[];
+  systemPrompt?: string;
+  maxSteps?: number;
+  context?: (req: Request, clientContext: CommandContext) => Promise<CommandContext> | CommandContext;
+}): { POST: (req: Request) => Promise<Response> };
+```
+
+## Config
+
+<ResponseField name="llm" type="LLMProvider" required>
+  Use `openai({...})` or `anthropic({...})` from `@wisp/core`, or a custom provider.
+</ResponseField>
+
+<ResponseField name="commands" type="readonly Command[]" required>
+  Array of `defineCommand` results.
+</ResponseField>
+
+<ResponseField name="systemPrompt" type="string">
+  Prepended as a system message on every request.
+</ResponseField>
+
+<ResponseField name="maxSteps" type="number" default="10">
+  Max tool-call iterations per request before the loop bails with `MaxStepsExceededError`.
+</ResponseField>
+
+<ResponseField name="context" type="(req, clientContext) => CommandContext">
+  Build per-request context. Merges client-supplied context with server-only fields (auth,
+  cookies, headers). Server fields win on collision — a malicious client can't spoof
+  `userId`. See [Context](/concepts/context).
+</ResponseField>
+
+## Response shape
+
+The handler returns an SSE stream. Each event is a JSON-serialized `AgentEvent` from `@wisp/core`:
+
+```
+data: {"type":"text","delta":"Hello"}
+
+data: {"type":"text","delta":" world"}
+
+data: {"type":"message","message":{"role":"assistant","content":"Hello world"}}
+
+data: {"type":"done","reason":"stop"}
+```
+
+Headers set on the response:
+
+| Header | Value | Why |
+|---|---|---|
+| `content-type` | `text/event-stream; charset=utf-8` | SSE protocol |
+| `cache-control` | `no-cache, no-transform` | Prevent intermediate caching |
+| `connection` | `keep-alive` | Long-lived stream |
+| `x-accel-buffering` | `no` | Tell nginx not to buffer |
+
+## Aborting
+
+The handler observes `req.signal`. When the client aborts (component unmount, `useChat().abort()`,
+network drop), the agent loop is cancelled, the in-flight LLM request is cancelled, and
+any running command handler receives the abort signal via `ctx` (forward as needed).
+
+## Error handling
+
+- Adapter-level errors (network, 5xx) are sent as a final `error` + `done(error)` pair, then
+  the stream closes cleanly. The client surfaces them via `useChat().error`.
+- Tool failures (validation, handler throws) become `tool_result` messages with
+  `isError: true` and the loop continues. See [Errors](/concepts/errors).
+
+## Use the Node runtime
+
+```ts
+export const runtime = "nodejs";
+```
+
+SSE + AbortController + the OpenAI/Anthropic SDKs all work most reliably under Node. Edge
+runtime support may come in a later version.
+
+## Pages Router
+
+Use [`createAgentRouteLegacy`](/api/create-agent-route-legacy).

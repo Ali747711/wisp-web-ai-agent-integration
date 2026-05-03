@@ -1,0 +1,149 @@
+---
+title: Quickstart
+description: "Five minutes from npm install to a working agent."
+---
+
+This guide gets you from zero to a working agent in a Next.js App Router app.
+
+## 1. Install
+
+import Install from "/snippets/install.mdx";
+
+<Install />
+
+## 2. Define your commands
+
+Create `lib/agent-commands.ts`:
+
+```ts lib/agent-commands.ts
+import { defineCommand } from "@wisp/core";
+import { z } from "zod";
+import { db } from "@/lib/db"; // your own DB
+
+export const commands = [
+  defineCommand({
+    name: "createTask",
+    description: "Create a new task for the current user.",
+    params: z.object({
+      title: z.string().min(1).describe("The task title"),
+      dueDate: z.string().optional().describe("ISO 8601 date string"),
+    }),
+    handler: async ({ title, dueDate }, ctx) => {
+      const task = await db.task.create({
+        data: { title, dueDate, userId: ctx.userId as string },
+      });
+      return { id: task.id, title: task.title };
+    },
+  }),
+
+  defineCommand({
+    name: "listTasks",
+    description: "List the user's tasks.",
+    params: z.object({
+      status: z.enum(["open", "done", "all"]).default("all"),
+    }),
+    slash: "/tasks",
+    handler: async ({ status }, ctx) => {
+      return db.task.findMany({
+        where: {
+          userId: ctx.userId as string,
+          ...(status !== "all" && { status }),
+        },
+      });
+    },
+  }),
+];
+```
+
+<Tip>
+  Use `.describe()` on every Zod field. The text becomes part of the JSON Schema sent to the LLM,
+  and is the difference between the model picking the right tool with the right arguments and
+  flailing.
+</Tip>
+
+## 3. Mount the route handler
+
+Create `app/api/agent/route.ts`:
+
+```ts app/api/agent/route.ts
+import { openai } from "@wisp/core";
+import { createAgentRoute } from "@wisp/next";
+import { commands } from "@/lib/agent-commands";
+
+export const { POST } = createAgentRoute({
+  llm: openai({
+    apiKey: process.env.OPENAI_API_KEY!,
+    model: "gpt-4o-mini",
+  }),
+  commands,
+  context: async (req) => ({ userId: await getUserId(req) }),
+});
+
+export const runtime = "nodejs";
+```
+
+<Note>
+  Use `runtime = "nodejs"` rather than `"edge"`. SSE + AbortController behave most reliably under
+  Node.
+</Note>
+
+To use Anthropic instead, swap `openai(...)` for `anthropic(...)`:
+
+```ts
+import { anthropic } from "@wisp/core";
+
+const provider = anthropic({
+  apiKey: process.env.ANTHROPIC_API_KEY!,
+  model: "claude-sonnet-4-5",
+});
+```
+
+## 4. Wrap your layout and drop the bubble
+
+```tsx app/layout.tsx
+import { AgentProvider, AgentBubble } from "@wisp/react";
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <AgentProvider endpoint="/api/agent" storage="localStorage">
+          {children}
+          <AgentBubble />
+        </AgentProvider>
+      </body>
+    </html>
+  );
+}
+```
+
+That's it. Open your app, click the bubble in the bottom-right, and try
+*"Add a task to call the dentist tomorrow."*
+
+The agent will call `createTask` with `{ title: "Call the dentist", dueDate: "2026-04-30" }`,
+your handler will run, and the result streams back to the chat panel.
+
+## What you just shipped
+
+- A typed bridge between natural language and your existing server functions.
+- Tool-calling validation (Zod) before any handler runs.
+- Streaming token-by-token responses.
+- A floating chat UI with light + dark theme support.
+- Persistent chat history via `localStorage`.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Add context" icon="user" href="/concepts/context">
+    Pass user ID, current page, selected items into every command.
+  </Card>
+  <Card title="Use slash commands" icon="slash" href="/api/use-command">
+    Power-user shortcuts that bypass the LLM.
+  </Card>
+  <Card title="Customize the UI" icon="paintbrush" href="/api/agent-chat">
+    Compose your own chat layout with `<AgentChat>`.
+  </Card>
+  <Card title="See full recipes" icon="book-open" href="/recipes/task-manager">
+    Three end-to-end apps to copy from.
+  </Card>
+</CardGroup>

@@ -1,0 +1,112 @@
+---
+title: LLM Providers
+description: "Built-in adapters for OpenAI and Anthropic, plus how to write your own."
+---
+
+A `LLMProvider` is whatever the agent loop talks to. wisp ships two built-ins — `openai` and
+`anthropic` — and exposes the interface so you can write more.
+
+## openai
+
+```ts
+import { openai } from "@wisp/core";
+
+const llm = openai({
+  apiKey: process.env.OPENAI_API_KEY!,
+  model: "gpt-4o-mini",
+});
+```
+
+<ResponseField name="apiKey" type="string" required>
+  Your OpenAI key. Server-side only — never ship to the client.
+</ResponseField>
+
+<ResponseField name="model" type="string" required>
+  e.g. `"gpt-4o"`, `"gpt-4o-mini"`. Any model that supports tool calling.
+</ResponseField>
+
+<ResponseField name="baseUrl" type="string">
+  Override for proxies / Azure OpenAI. Default: `https://api.openai.com/v1`.
+</ResponseField>
+
+<ResponseField name="organization" type="string">
+  Sent as `openai-organization` header.
+</ResponseField>
+
+<ResponseField name="fetch" type="typeof fetch">
+  Inject a custom fetch (for testing or middleware). Defaults to `globalThis.fetch`.
+</ResponseField>
+
+## anthropic
+
+```ts
+import { anthropic } from "@wisp/core";
+
+const llm = anthropic({
+  apiKey: process.env.ANTHROPIC_API_KEY!,
+  model: "claude-sonnet-4-5",
+});
+```
+
+<ResponseField name="apiKey" type="string" required />
+<ResponseField name="model" type="string" required>
+  e.g. `"claude-sonnet-4-5"`, `"claude-opus-4-7"`.
+</ResponseField>
+<ResponseField name="baseUrl" type="string">
+  Default: `https://api.anthropic.com/v1`.
+</ResponseField>
+<ResponseField name="apiVersion" type="string">
+  Sent as `anthropic-version` header. Default: `"2023-06-01"`.
+</ResponseField>
+<ResponseField name="maxTokens" type="number">
+  Default: 4096. Anthropic requires this on every request.
+</ResponseField>
+<ResponseField name="fetch" type="typeof fetch" />
+
+## Switching providers
+
+Both adapters implement the same `LLMProvider` interface, so swapping is one line:
+
+```ts
+const provider = process.env.ANTHROPIC_API_KEY
+  ? anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, model: "claude-sonnet-4-5" })
+  : openai({ apiKey: process.env.OPENAI_API_KEY!, model: "gpt-4o-mini" });
+
+createAgentRoute({ llm: provider, commands });
+```
+
+The agent loop, command schemas, tool serialization, and streaming protocol are all
+provider-agnostic. The only thing that differs at runtime is how each adapter's HTTP body
+is shaped (which is the adapter's job).
+
+## Schema flavor
+
+OpenAI accepts OpenAPI 3 JSON Schema. Anthropic accepts JSON Schema 7. wisp picks the right
+flavor automatically per-provider via `LLMProvider.schemaFlavor`. You don't need to think
+about it.
+
+## Writing your own
+
+```ts
+import type { LLMProvider, LLMRequest, LLMStreamEvent } from "@wisp/core";
+
+export function gemini({ apiKey, model }: { apiKey: string; model: string }): LLMProvider {
+  return {
+    id: "gemini",
+    schemaFlavor: "openApi3",
+    async *stream(req: LLMRequest): AsyncIterable<LLMStreamEvent> {
+      // 1. POST req.messages and req.tools to Gemini
+      // 2. Stream the response
+      // 3. Yield normalized events:
+      yield { type: "text", delta: "..." };
+      yield { type: "tool_call_start", id: "...", name: "..." };
+      yield { type: "tool_call_args_delta", id: "...", delta: '{"x":1}' };
+      yield { type: "tool_call_end", id: "..." };
+      yield { type: "done", finishReason: "stop" };
+    },
+  };
+}
+```
+
+The agent loop consumes only `LLMStreamEvent`s — every adapter normalizes its native
+streaming format into these.

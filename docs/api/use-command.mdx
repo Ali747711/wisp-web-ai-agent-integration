@@ -1,0 +1,81 @@
+---
+title: useCommand
+description: "Invoke a slash command imperatively — bypass the LLM entirely."
+---
+
+```ts
+import { useCommand } from "@wisp/react";
+```
+
+`useCommand` lets a button, menu item, or keyboard shortcut run a registered command directly
+without the LLM picking it. The command must have a `slash` field set in `defineCommand`.
+
+## Signature
+
+```ts
+function useCommand(name: string): {
+  invoke: (args?: Record<string, unknown>) => Promise<void>;
+};
+```
+
+## Return value
+
+<ResponseField name="invoke" type="(args?) => Promise<void>">
+  Sends a `user` message of the form `/<name> <json-args>` to the agent endpoint. The route
+  handler short-circuits to the named command's handler. Resolves when the round-trip
+  completes.
+</ResponseField>
+
+## Example: a "Run" button
+
+```tsx
+function ListTasksButton() {
+  const { invoke } = useCommand("listTasks");
+  return (
+    <button onClick={() => void invoke({ status: "open" })}>
+      Show open tasks
+    </button>
+  );
+}
+```
+
+The chat panel will show the same conversation as if the user had typed `/tasks`.
+
+## Example: keyboard shortcut
+
+```tsx
+function SearchHotkey() {
+  const { invoke } = useCommand("search");
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey && e.key === "k") {
+        e.preventDefault();
+        void invoke({});
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [invoke]);
+
+  return null;
+}
+```
+
+## When to use slash invocation vs. LLM-driven
+
+| Use slash invocation when... | Use LLM when... |
+|---|---|
+| The user clicked a button — there's no ambiguity | The input is natural language |
+| You want sub-100ms latency | A single request might call multiple tools |
+| The handler is deterministic | The arguments need inference from prose |
+| You're a power user adding a hotkey | The next action depends on previous results |
+
+Most apps use both — slash for power-user shortcuts, LLM for the conversational path.
+
+## Limitations in v1
+
+- Only one slash command can be invoked per `invoke()` call.
+- `args` aren't validated client-side — validation runs server-side as usual. Pass a bad
+  shape and you'll get a tool-result error in the chat.
+- The result isn't returned by `invoke` — observe via `useChat().messages`.

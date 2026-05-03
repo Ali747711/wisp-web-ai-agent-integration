@@ -1,0 +1,117 @@
+---
+title: defineCommand
+description: "Declare a single command for the agent."
+---
+
+```ts
+import { defineCommand } from "@wisp/core";
+import { z } from "zod";
+```
+
+## Signature
+
+```ts
+function defineCommand<TParams extends ZodSchema, TResult>(config: {
+  name: string;
+  description: string;
+  params: TParams;
+  slash?: string;
+  handler: (args: z.infer<TParams>, ctx: CommandContext) => Promise<TResult> | TResult;
+}): Command;
+```
+
+## Parameters
+
+<ResponseField name="name" type="string" required>
+  Unique identifier. Must match `/^[a-zA-Z_][a-zA-Z0-9_]*$/` — most LLM providers reject
+  hyphens and spaces in tool names.
+</ResponseField>
+
+<ResponseField name="description" type="string" required>
+  Plain-English description. The LLM uses this to decide when to call the command. Be
+  specific, mention trigger phrases, mention prerequisites.
+</ResponseField>
+
+<ResponseField name="params" type="ZodSchema" required>
+  A Zod schema. Each field's `.describe()` text is sent to the LLM as part of the JSON
+  Schema for the tool's arguments.
+</ResponseField>
+
+<ResponseField name="slash" type="string">
+  Optional. If set, users can invoke the command directly by typing `/<slash>` (the LLM is
+  bypassed) or by calling `useCommand(name).invoke(args)` from a component.
+</ResponseField>
+
+<ResponseField name="handler" type="(args, ctx) => Promise<TResult> | TResult" required>
+  Runs on the server. Receives validated `args` (typed from your Zod schema) and a
+  `ctx: CommandContext` (built by `createAgentRoute`'s `context` callback merged with the
+  client's). Return value is JSON-serialized and fed back to the LLM as a tool result.
+</ResponseField>
+
+## Returns
+
+A `Command` ready to be passed to `createAgent` / `createAgentRoute` / `createAgentRouteLegacy`
+in their `commands: Command[]` array.
+
+## Validation behavior
+
+- If `params.safeParse(rawArgs)` fails, the command is **not** invoked. Instead, a
+  `CommandValidationError` is wrapped into a tool-result message with `isError: true`. The
+  LLM gets the error and can apologize / retry.
+- If `handler` throws, the error is similarly captured and surfaced as a tool-result.
+
+Neither case aborts the agent loop — both are recoverable.
+
+## Examples
+
+### Minimal
+
+```ts
+defineCommand({
+  name: "ping",
+  description: "Health check.",
+  params: z.object({}),
+  handler: async () => ({ ok: true, ts: Date.now() }),
+});
+```
+
+### With slash and context
+
+```ts
+defineCommand({
+  name: "openTickets",
+  description: "List the user's open support tickets.",
+  slash: "/tickets",
+  params: z.object({
+    limit: z.number().int().min(1).max(50).default(10),
+  }),
+  handler: async ({ limit }, ctx) => {
+    return await db.ticket.findMany({
+      where: { userId: ctx.userId as string, status: "open" },
+      take: limit,
+    });
+  },
+});
+```
+
+### With a structured error
+
+```ts
+defineCommand({
+  name: "deleteTask",
+  description: "Delete a task by id.",
+  params: z.object({ id: z.string() }),
+  handler: async ({ id }, ctx) => {
+    const task = await db.task.findUnique({ where: { id } });
+    if (!task) {
+      return {
+        ok: false,
+        error: "not_found",
+        hint: "Call listTasks() to see available ids.",
+      };
+    }
+    await db.task.delete({ where: { id } });
+    return { ok: true };
+  },
+});
+```

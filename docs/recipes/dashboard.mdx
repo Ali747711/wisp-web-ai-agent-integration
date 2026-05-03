@@ -1,0 +1,152 @@
+---
+title: Dashboard with contextual actions
+description: "An agent that knows what the user has selected and acts on it."
+---
+
+The killer pattern for dashboards: the agent reads the user's current selection from
+context, so commands like "delete the selected rows" or "export those" just work without
+the user repeating themselves.
+
+## The setup — three commands
+
+```ts lib/agent-commands.ts
+import { defineCommand } from "@wisp/core";
+import { z } from "zod";
+
+export const commands = [
+  defineCommand({
+    name: "deleteSelectedRows",
+    description:
+      "Delete the rows currently selected in the table. Confirm count back to the user.",
+    params: z.object({}),
+    handler: async (_args, ctx) => {
+      const ids = (ctx.selectedRowIds ?? []) as string[];
+      if (ids.length === 0) return { ok: false, error: "no_selection" };
+      await db.row.deleteMany({ where: { id: { in: ids } } });
+      return { ok: true, deleted: ids.length };
+    },
+  }),
+
+  defineCommand({
+    name: "exportSelectedRows",
+    description: "Export the selected rows to CSV. Returns a download URL.",
+    params: z.object({
+      format: z.enum(["csv", "xlsx"]).default("csv"),
+    }),
+    handler: async ({ format }, ctx) => {
+      const ids = (ctx.selectedRowIds ?? []) as string[];
+      if (ids.length === 0) return { ok: false, error: "no_selection" };
+      const url = await exportService.create({ ids, format });
+      return { ok: true, url, count: ids.length };
+    },
+  }),
+
+  defineCommand({
+    name: "filterTable",
+    description:
+      "Apply a filter to the table view. The user is currently looking at the table — applying a filter changes what they see.",
+    params: z.object({
+      column: z.string().describe("Column id, e.g. 'status' or 'createdAt'"),
+      value: z.string().describe("The value to filter by"),
+    }),
+    handler: async ({ column, value }, ctx) => {
+      // Use a side-channel (Zustand, server actions, etc) to push the filter into the UI.
+      const sessionId = ctx.sessionId as string;
+      await pubsub.publish(`filter:${sessionId}`, { column, value });
+      return { ok: true, applied: { column, value } };
+    },
+  }),
+];
+```
+
+The handlers read `ctx.selectedRowIds` and `ctx.sessionId` — both supplied by the client.
+
+## The dashboard component — pump context
+
+```tsx app/dashboard/page.tsx
+"use client";
+import { useEffect } from "react";
+import { useAgent } from "@wisp/react";
+
+export default function Dashboard() {
+  const agent = useAgent();
+  const selectedRows = useTableSelection();
+  const sessionId = useSessionId();
+
+  useEffect(() => {
+    agent.patchContext({
+      currentPage: "dashboard",
+      selectedRowIds: selectedRows.map((r) => r.id),
+      sessionId,
+    });
+  }, [selectedRows, sessionId, agent]);
+
+  return <Table />;
+}
+```
+
+Now the user can say:
+
+- *"Delete the selected rows"* — `deleteSelectedRows` runs against `ctx.selectedRowIds`.
+- *"Export those as CSV"* — `exportSelectedRows`. Agent infers `format: "csv"` from prose.
+- *"Filter to status = pending"* — `filterTable({ column: "status", value: "pending" })`.
+
+No coordinate parsing, no "which rows?" follow-ups. The context tells the agent.
+
+## The agent panel — inline alongside the table
+
+```tsx app/dashboard/Sidebar.tsx
+import { AgentChat } from "@wisp/react";
+
+export function Sidebar() {
+  return (
+    <aside className="dashboard-sidebar">
+      <AgentChat>
+        <AgentChat.Header>Ask the dashboard</AgentChat.Header>
+        <AgentChat.Messages renderMessage={renderToolCard} />
+        <AgentChat.Input placeholder="Try: 'delete the selected rows'" />
+      </AgentChat>
+    </aside>
+  );
+}
+```
+
+Custom message renderer to show download links inline:
+
+```tsx
+function renderToolCard(msg: Message, i: number) {
+  if (msg.role === "tool" && msg.name === "exportSelectedRows") {
+    const { url, count } = (msg.result as { url: string; count: number }) ?? {};
+    if (url) return <a key={i} href={url} download>Download {count} rows (CSV)</a>;
+  }
+  return <DefaultMessage key={i} message={msg} />;
+}
+```
+
+## Server-side guardrails
+
+Since the user *and* the agent can both delete rows, every handler should re-check
+authorization:
+
+```ts
+defineCommand({
+  name: "deleteSelectedRows",
+  ...
+  handler: async (_args, ctx) => {
+    const userId = ctx.userId as string; // from server-side context callback
+    const rows = await db.row.findMany({ where: { id: { in: selectedIds } } });
+    const owned = rows.filter((r) => r.ownerId === userId);
+    if (owned.length !== rows.length) return { ok: false, error: "forbidden" };
+    // ... proceed ...
+  },
+});
+```
+
+The model can pass any `selectedRowIds` it wants — auth lives in the handler, not the prompt.
+
+## Why this is the killer pattern
+
+Dashboards are full of state the user has just done. Every "click to add filter" or
+"shift-click range" is a command they want to issue. The agent's job is to translate prose
+into the same commands the buttons would invoke. With context, you get there without
+re-engineering your UI.

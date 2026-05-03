@@ -1,0 +1,95 @@
+---
+title: createAgent
+description: "Lower-level agent constructor for non-Next.js servers."
+---
+
+`createAgentRoute` (Next.js) and `createAgentRouteLegacy` (Pages Router) wrap `createAgent`
+under the hood. Use it directly for Express, Hono, Bun, plain Node servers, or scripts.
+
+```ts
+import { createAgent } from "@wisp/core";
+```
+
+## Signature
+
+```ts
+function createAgent(config: {
+  llm: LLMProvider;
+  commands: readonly Command[];
+  systemPrompt?: string;
+  maxSteps?: number;
+}): Agent;
+```
+
+## Returns
+
+An `Agent` instance with one method:
+
+```ts
+agent.run(input: {
+  messages: Message[];
+  context?: CommandContext;
+  signal?: AbortSignal;
+  maxSteps?: number;
+}): AsyncGenerator<AgentEvent, void, void>;
+```
+
+## Example: Hono
+
+```ts
+import { Hono } from "hono";
+import { createAgent, openai, serializeAgentEvent } from "@wisp/core";
+import { commands } from "./commands";
+
+const app = new Hono();
+const agent = createAgent({
+  llm: openai({ apiKey: process.env.OPENAI_API_KEY!, model: "gpt-4o-mini" }),
+  commands,
+});
+
+app.post("/api/agent", async (c) => {
+  const body = await c.req.json();
+  return new Response(
+    new ReadableStream({
+      async start(controller) {
+        const encoder = new TextEncoder();
+        for await (const event of agent.run({ messages: body.messages, signal: c.req.raw.signal })) {
+          controller.enqueue(encoder.encode(`data: ${serializeAgentEvent(event)}\n\n`));
+        }
+        controller.close();
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+});
+```
+
+## Example: Node script (no HTTP)
+
+```ts
+import { createAgent, openai } from "@wisp/core";
+import { commands } from "./commands";
+
+const agent = createAgent({
+  llm: openai({ apiKey: process.env.OPENAI_API_KEY!, model: "gpt-4o-mini" }),
+  commands,
+});
+
+for await (const event of agent.run({
+  messages: [{ role: "user", content: "List my tasks" }],
+})) {
+  if (event.type === "text") process.stdout.write(event.delta);
+  if (event.type === "tool_call") console.log(`\n[tool] ${event.call.name}`);
+}
+```
+
+## AgentEvent reference
+
+See [Streaming](/concepts/streaming) for the lifecycle. Event types:
+
+- `{ type: "text", delta: string }` — text token from the model
+- `{ type: "tool_call", call: { id, name, args } }` — model decided to call a tool
+- `{ type: "tool_result", result: ToolResultMessage }` — your handler ran
+- `{ type: "message", message: Message }` — a complete message just landed
+- `{ type: "done", reason: "stop" | "max_steps" | "error" }` — terminal
+- `{ type: "error", error: Error }` — adapter-level or loop-level failure

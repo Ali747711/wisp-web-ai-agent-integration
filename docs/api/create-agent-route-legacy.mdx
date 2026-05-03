@@ -1,0 +1,81 @@
+---
+title: createAgentRouteLegacy
+description: "Pages Router handler for the agent endpoint."
+---
+
+```ts
+import { createAgentRouteLegacy } from "@wisp/next/legacy";
+```
+
+For Pages Router (`pages/api/agent.ts`):
+
+```ts pages/api/agent.ts
+import { openai } from "@wisp/core";
+import { createAgentRouteLegacy } from "@wisp/next/legacy";
+import { commands } from "@/lib/agent-commands";
+
+export default createAgentRouteLegacy({
+  llm: openai({ apiKey: process.env.OPENAI_API_KEY!, model: "gpt-4o-mini" }),
+  commands,
+});
+
+// Disable Next's body parser for SSE — we handle streaming manually.
+export const config = {
+  api: { bodyParser: true, responseLimit: false },
+};
+```
+
+## Signature
+
+```ts
+function createAgentRouteLegacy(config: {
+  llm: LLMProvider;
+  commands: readonly Command[];
+  systemPrompt?: string;
+  maxSteps?: number;
+  context?: (req: PagesApiRequest, clientContext: CommandContext) => Promise<CommandContext> | CommandContext;
+}): (req: PagesApiRequest, res: PagesApiResponse) => Promise<void>;
+```
+
+`PagesApiRequest` and `PagesApiResponse` are the minimal shape of `NextApiRequest` /
+`NextApiResponse` that wisp needs — fully assignable from Next's actual types.
+
+## Differences from createAgentRoute
+
+| Aspect | App Router (`createAgentRoute`) | Pages Router (`createAgentRouteLegacy`) |
+|---|---|---|
+| Returns | `{ POST: (req: Request) => Promise<Response> }` | `(req, res) => Promise<void>` |
+| Streaming | `ReadableStream<Uint8Array>` | `res.write(chunk)` loop |
+| Abort signal | `req.signal` | `req.on("close", ...)` |
+| Headers | Set on `Response` | Set on `res` + `res.flushHeaders?.()` |
+| Methods | POST only | POST only — returns 405 otherwise |
+
+The streaming behavior, error handling, context merging, and tool-loop semantics are
+identical.
+
+## flushHeaders
+
+The handler calls `res.flushHeaders?.()` after setting headers but before the first chunk.
+Without this, Node's `http` module buffers headers and the browser doesn't open the
+EventSource until the first significant body write. The optional chaining handles bare
+Node `ServerResponse` (no `flushHeaders`) gracefully.
+
+## Body parsing
+
+Next's default body parser handles JSON bodies fine. The handler accepts both:
+
+- A pre-parsed object (`req.body` is the JSON)
+- A raw string (for environments where you've disabled body parsing)
+
+If you've installed a custom body parser that mangles the body, set `bodyParser: true` in
+the route's `config` to defer to Next's default.
+
+## Aborting
+
+```
+const controller = new AbortController();
+req.on("close", () => controller.abort());
+```
+
+The handler propagates the abort into the agent loop, which propagates it into the LLM
+provider and any running command handler.

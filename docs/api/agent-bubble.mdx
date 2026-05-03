@@ -1,0 +1,93 @@
+---
+title: AgentBubble
+description: "Zero-config floating launcher for the agent chat panel."
+---
+
+```tsx
+import { AgentBubble } from "@wisp/react";
+```
+
+Drop one inside any `<AgentProvider>`. It renders a fixed-position circular button; clicking
+opens a focus-trapped chat panel.
+
+```tsx
+<AgentProvider endpoint="/api/agent">
+  {children}
+  <AgentBubble />
+</AgentProvider>
+```
+
+## Props
+
+<ResponseField name="position" type='"bottom-right" | "bottom-left" | "top-right" | "top-left"' default='"bottom-right"'>
+  Where the trigger button anchors.
+</ResponseField>
+
+<ResponseField name="label" type="string" default='"Ask AI"'>
+  ARIA label on the trigger and screen-reader-only title on the panel.
+</ResponseField>
+
+<ResponseField name="icon" type="ReactNode" default="<Sparkles />">
+  Custom icon inside the bubble. Pass any React node.
+</ResponseField>
+
+<ResponseField name="theme" type='"light" | "dark" | "system"' default='"system"'>
+  Color scheme. `"system"` follows `prefers-color-scheme`. Light/dark force a specific
+  palette via `data-wisp-theme` on the bubble + panel.
+</ResponseField>
+
+<ResponseField name="children" type="ReactNode">
+  Replace the default chat UI with custom content. The default is `<AgentChat />`.
+</ResponseField>
+
+## Theming
+
+The component uses CSS variables. Override any of these in your app's CSS to restyle:
+
+```css
+:root {
+  --wisp-bg: #ffffff;
+  --wisp-fg: #0f172a;
+  --wisp-muted: #64748b;
+  --wisp-border: #e2e8f0;
+  --wisp-accent: #6366f1;
+  --wisp-accent-fg: #ffffff;
+  --wisp-radius: 14px;
+  --wisp-bubble-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.18);
+  --wisp-font: ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+```
+
+Per-instance theming via the prop:
+
+```tsx
+<AgentBubble theme="dark" />
+```
+
+## Custom panel content
+
+```tsx
+import { AgentBubble, AgentChat } from "@wisp/react";
+
+<AgentBubble>
+  <AgentChat>
+    <AgentChat.Header>Support Bot</AgentChat.Header>
+    <AgentChat.Messages />
+    <AgentChat.Input placeholder="Ask anything about your account..." />
+  </AgentChat>
+</AgentBubble>
+```
+
+## Accessibility
+
+- Trigger has `aria-label` (the `label` prop).
+- Panel uses Radix Dialog: focus trap, Esc-to-close, overlay click closes.
+- Hidden Dialog title for screen readers.
+- Message log uses `role="log" aria-live="polite"`.
+
+## Behavior
+
+- One bubble per `<AgentProvider>`. (Multiple bubbles would compete for the same store.)
+- The panel mounts inside a portal, escaping any `overflow: hidden` ancestors.
+- Z-index is intentionally large (`2147483000`+) — covers most app chrome but stays under
+  truly system-level overlays.

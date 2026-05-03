@@ -1,0 +1,122 @@
+---
+title: Support bot
+description: "An agent that searches your help center and cites the source."
+---
+
+A common pattern: the agent has one job, and it has to cite where its answer came from. We
+give it a single `searchDocs` tool plus a system prompt that requires citation.
+
+## The command
+
+```ts lib/agent-commands.ts
+import { defineCommand } from "@wisp/core";
+import { z } from "zod";
+import { searchEngine } from "@/lib/search"; // your retrieval — Algolia, Typesense, pgvector, etc.
+
+export const commands = [
+  defineCommand({
+    name: "searchDocs",
+    description:
+      "Search the help center for an article. Always call this before answering a user's question — never answer from your own training data.",
+    params: z.object({
+      query: z.string().describe("The user's question, paraphrased into a search-friendly query"),
+      limit: z.number().int().min(1).max(10).default(5),
+    }),
+    handler: async ({ query, limit }) => {
+      const hits = await searchEngine.query(query, { limit });
+      return {
+        results: hits.map((h) => ({
+          title: h.title,
+          url: h.url,
+          snippet: h.snippet,
+        })),
+      };
+    },
+  }),
+];
+```
+
+## The route — strict system prompt
+
+```ts app/api/agent/route.ts
+import { openai } from "@wisp/core";
+import { createAgentRoute } from "@wisp/next";
+import { commands } from "@/lib/agent-commands";
+
+export const { POST } = createAgentRoute({
+  llm: openai({ apiKey: process.env.OPENAI_API_KEY!, model: "gpt-4o-mini" }),
+  commands,
+  systemPrompt: `You are a customer support agent for Acme.
+
+RULES:
+1. Always call searchDocs before answering any question.
+2. Cite the article URL in your response, formatted as a markdown link.
+3. If the search returns no relevant results, say so honestly. Do not invent answers.
+4. Keep responses under 4 sentences.`,
+});
+
+export const runtime = "nodejs";
+```
+
+The agent will reliably search first thanks to the explicit `description` and the strict
+system prompt. Without rule 1, models sometimes confidently answer from training data and
+skip the tool call.
+
+## The UI — inline panel, not a bubble
+
+For a help-center page, pin the chat to the sidebar instead of using a bubble:
+
+```tsx app/help/[slug]/page.tsx
+import { AgentChat } from "@wisp/react";
+
+export default function HelpPage() {
+  return (
+    <div className="grid">
+      <main>{/* article content */}</main>
+      <aside>
+        <AgentChat>
+          <AgentChat.Header>Have a question?</AgentChat.Header>
+          <AgentChat.Messages />
+          <AgentChat.Input placeholder="Ask about your account..." />
+        </AgentChat>
+      </aside>
+    </div>
+  );
+}
+```
+
+Wrap the page (or layout) in `<AgentProvider endpoint="/api/agent">` as usual.
+
+## Pre-seed context with the page the user is on
+
+```tsx
+const agent = useAgent();
+useEffect(() => {
+  agent.patchContext({ currentArticle: slug });
+}, [slug, agent]);
+```
+
+Then in the system prompt, mention it: *"The user is currently reading article {currentArticle}.
+Prefer answers from that article when relevant."*
+
+You'll need to template the system prompt at runtime — pass it via `createAgentRoute`'s
+`context` callback:
+
+```ts
+export const { POST } = createAgentRoute({
+  llm,
+  commands,
+  context: async (req, client) => ({
+    ...client,
+    sessionId: await getSessionId(req),
+  }),
+});
+```
+
+Then read `ctx.currentArticle` inside `searchDocs` to bias retrieval.
+
+## Latency tips
+
+- Use `gpt-4o-mini` or `claude-haiku-4-5` for support bots — speed > raw quality here.
+- Cap `searchDocs.limit` to 5 — more snippets = more tokens = slower + costlier.
+- Set `maxSteps: 3` on the route — support questions rarely need more than one tool call.

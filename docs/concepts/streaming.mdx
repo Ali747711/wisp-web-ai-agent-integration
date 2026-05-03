@@ -1,0 +1,113 @@
+---
+title: Streaming
+description: "How tokens flow from the LLM to your UI."
+---
+
+wisp streams every response. Tokens arrive over Server-Sent Events from your route handler,
+get parsed into typed `AgentEvent`s, and the React store updates as they land. The default
+UI renders a tentative bubble with a blinking cursor while tokens arrive, then replaces it
+with the canonical message when the turn ends.
+
+## The pipeline
+
+```
+LLM provider
+  → adapter normalizes to LLMStreamEvent
+    → agent loop emits AgentEvent
+      → route handler serializes as SSE data: <json>
+        → client transport parses SSE, deserializes
+          → store.applyEvent(event)
+            → React subscribers re-render
+```
+
+You usually don't think about any of this. But it's useful to know what `useChat` exposes.
+
+## What `useChat()` returns
+
+```ts
+const {
+  messages,      // canonical, completed messages
+  streamingText, // the in-flight text buffer (empty when not streaming)
+  isStreaming,   // true while a turn is being generated
+  error,         // last error, or null
+  send,          // send a new user message
+  clear,         // wipe the thread
+  abort,         // cancel the in-flight request
+} = useChat();
+```
+
+While `isStreaming === true`, render `streamingText` separately from `messages` — it's the
+running buffer that hasn't been committed to the canonical history yet:
+
+```tsx
+{messages.map((m, i) => <Message key={i} message={m} />)}
+{isStreaming && streamingText && (
+  <Message message={{ role: "assistant", content: streamingText }} pending />
+)}
+```
+
+The default `<AgentChat.Messages>` already does this for you with a blinking cursor.
+
+## Tool calls during streaming
+
+When the agent decides to call a tool, you see the chain of events:
+
+1. `text` deltas (the model's "let me check..." preamble)
+2. `tool_call` event (with the parsed args)
+3. `tool_result` event (with what your handler returned)
+4. More `text` deltas (the model's natural-language reply)
+5. `done`
+
+The default UI renders the tool result as a small monospace row. To customize:
+
+```tsx
+<AgentChat.Messages renderMessage={(msg, i) => {
+  if (msg.role === "tool") return <MyToolCard key={i} message={msg} />;
+  return <DefaultMessage key={i} message={msg} />;
+}} />
+```
+
+## Aborting
+
+```ts
+const { abort } = useChat();
+abort(); // cancels the fetch, the agent loop on the server, and any in-flight tool handler
+```
+
+The route handler observes `req.signal` (App Router) or `req.on("close")` (Pages Router)
+and propagates the abort into `agent.run({ signal })`, which propagates into the LLM
+provider and your handlers.
+
+## Custom rendering — the headless path
+
+If the bubble + chat panel aren't your style, build your own UI on top of `useChat`:
+
+```tsx
+function MyChat() {
+  const { messages, send, isStreaming } = useChat();
+  const [input, setInput] = useState("");
+  return (
+    <>
+      <ul>{messages.map((m, i) => <li key={i}>{(m as any).content}</li>)}</ul>
+      <form onSubmit={(e) => { e.preventDefault(); void send(input); setInput(""); }}>
+        <input value={input} onChange={(e) => setInput(e.target.value)} />
+        <button disabled={isStreaming}>Send</button>
+      </form>
+    </>
+  );
+}
+```
+
+`<AgentBubble>` and `<AgentChat>` are just `useChat` consumers under the hood — there's no
+hidden state.
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Errors" icon="circle-exclamation" href="/concepts/errors">
+    What gets thrown vs. what gets streamed back.
+  </Card>
+  <Card title="API: useChat" icon="code" href="/api/use-chat">
+    Full hook signature.
+  </Card>
+</CardGroup>

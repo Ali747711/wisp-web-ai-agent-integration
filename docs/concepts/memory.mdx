@@ -1,0 +1,112 @@
+---
+title: Memory
+description: "How the conversation thread is persisted."
+---
+
+The chat thread is stored in a **storage adapter**. wisp ships three out of the box and lets
+you plug in your own.
+
+## Choosing an adapter
+
+```tsx
+<AgentProvider endpoint="/api/agent" storage="localStorage" sessionId="default">
+  ...
+</AgentProvider>
+```
+
+| Value | Behavior |
+|---|---|
+| `"memory"` (default) | In-memory only. Resets on tab reload. |
+| `"session"` | `window.sessionStorage`. Survives navigation, lost on tab close. |
+| `"localStorage"` | `window.localStorage`. Survives reloads forever. |
+| Custom `StorageAdapter` | Anything you want — Redis, IndexedDB, your own API. |
+
+## sessionId — multi-thread support
+
+`sessionId` is the storage key. Use one per conversation:
+
+```tsx
+<AgentProvider sessionId={`user_${userId}_chat_${chatId}`}>
+```
+
+If you switch the `sessionId` after mount, the in-memory store is **not** reset (React state
+ownership). To start a new thread, unmount and remount with a different `key`:
+
+```tsx
+<AgentProvider key={chatId} sessionId={chatId}>
+  ...
+</AgentProvider>
+```
+
+## How persistence works
+
+On mount, `<AgentProvider>` calls `storage.load(sessionId)`. If non-null, it hydrates the
+chat with those messages. As the thread grows, the store subscribes for changes; whenever
+`messages` actually changes (compared via JSON-string diff), it calls `storage.save`. Token
+streaming does **not** trigger saves — only the final canonical messages do.
+
+## Custom adapter
+
+```ts
+import type { StorageAdapter } from "@wisp/core";
+
+export const myStorage: StorageAdapter = {
+  async load(sessionId) {
+    const res = await fetch(`/api/threads/${sessionId}`);
+    if (!res.ok) return null;
+    return res.json();
+  },
+  async save(sessionId, messages) {
+    await fetch(`/api/threads/${sessionId}`, {
+      method: "PUT",
+      body: JSON.stringify(messages),
+    });
+  },
+  async clear(sessionId) {
+    await fetch(`/api/threads/${sessionId}`, { method: "DELETE" });
+  },
+};
+```
+
+Then:
+
+```tsx
+<AgentProvider storage={myStorage}>
+```
+
+## SSR safety
+
+The browser-backed adapters (`localStorage`, `sessionStorage`) silently no-op when `window`
+is undefined. They're safe to import from server components / route handlers without
+guards. The chat hydrates client-side once mounted.
+
+## Clearing a thread
+
+```ts
+const { clear } = useChat();
+clear(); // wipes messages in memory; the storage subscriber writes [] to disk
+```
+
+To skip the in-memory route and clear storage directly:
+
+```ts
+import { localStorageStorage } from "@wisp/react";
+await localStorageStorage().clear("default");
+```
+
+## What's *not* in v1
+
+- Server-side persistence by default (use a custom adapter).
+- Vector embeddings / semantic recall (do this inside a command handler instead).
+- Cross-device sync (custom adapter to your own API can do this).
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Streaming" icon="bolt" href="/concepts/streaming">
+    Token-by-token rendering and what `streamingText` means.
+  </Card>
+  <Card title="API: AgentProvider" icon="code" href="/api/agent-provider">
+    All props.
+  </Card>
+</CardGroup>

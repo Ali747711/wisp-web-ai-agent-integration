@@ -1,0 +1,90 @@
+---
+title: Storage Adapters
+description: "Built-in storage backends and the StorageAdapter interface."
+---
+
+```ts
+import { inMemoryStorage, localStorageStorage, sessionStorageStorage } from "@wisp/core";
+// (also re-exported from "@wisp/react")
+```
+
+## inMemoryStorage()
+
+```ts
+inMemoryStorage(): StorageAdapter
+```
+
+Map-backed, in-process. Resets on tab reload. Default for `<AgentProvider>` when no
+`storage` prop is set.
+
+## localStorageStorage(opts?)
+
+```ts
+localStorageStorage({ prefix?: string }): StorageAdapter
+```
+
+Persists to `window.localStorage` under the key `${prefix}${sessionId}`. Default prefix is
+`"wisp:"`.
+
+- SSR-safe: silently no-ops when `typeof window === "undefined"`.
+- Quota-safe: catches `QuotaExceededError` and continues in memory.
+- Corruption-safe: returns `null` from `load` if the stored JSON is malformed.
+
+## sessionStorageStorage(opts?)
+
+```ts
+sessionStorageStorage({ prefix?: string }): StorageAdapter
+```
+
+Same behavior as `localStorageStorage`, but uses `window.sessionStorage` (cleared on tab close).
+
+## The StorageAdapter interface
+
+```ts
+interface StorageAdapter {
+  load(sessionId: string): Promise<Message[] | null>;
+  save(sessionId: string, messages: Message[]): Promise<void>;
+  clear(sessionId: string): Promise<void>;
+}
+```
+
+Implement these three methods to plug in any backing store.
+
+## Custom example: server-backed via fetch
+
+```ts
+import type { StorageAdapter } from "@wisp/core";
+
+export const remoteStorage: StorageAdapter = {
+  async load(id) {
+    const r = await fetch(`/api/threads/${id}`);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`Failed to load thread ${id}`);
+    return r.json();
+  },
+  async save(id, messages) {
+    await fetch(`/api/threads/${id}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(messages),
+    });
+  },
+  async clear(id) {
+    await fetch(`/api/threads/${id}`, { method: "DELETE" });
+  },
+};
+```
+
+```tsx
+<AgentProvider storage={remoteStorage} sessionId={`user_${userId}`}>
+```
+
+## When wisp calls each method
+
+| Hook | Adapter call |
+|---|---|
+| `<AgentProvider>` mounts | `load(sessionId)` once |
+| Any change to `messages` | `save(sessionId, messages)` (diffed — token streaming does not trigger saves) |
+| `useChat().clear()` | Indirectly: `messages` becomes `[]`, triggering `save(sessionId, [])` |
+
+If you need to manually clear, call `storage.clear(sessionId)` directly.

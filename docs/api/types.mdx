@@ -1,0 +1,141 @@
+---
+title: Types
+description: "All public types exported from @wisp/core."
+---
+
+## Messages
+
+```ts
+type Role = "system" | "user" | "assistant" | "tool";
+
+interface TextMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+interface AssistantToolCallMessage {
+  role: "assistant";
+  content: string;
+  toolCalls: ToolCall[];
+}
+
+interface ToolResultMessage {
+  role: "tool";
+  toolCallId: string;
+  name: string;
+  result: unknown;
+  isError?: boolean;
+}
+
+type Message = TextMessage | AssistantToolCallMessage | ToolResultMessage;
+```
+
+## Tool calls
+
+```ts
+interface ToolCall {
+  id: string;
+  name: string;
+  args: unknown;
+}
+
+interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>; // JSON Schema
+}
+```
+
+## Commands
+
+```ts
+type CommandContext = Record<string, unknown>;
+
+interface Command {
+  name: string;
+  description: string;
+  params: ZodSchema;
+  slash?: string;
+  handler: (args: any, ctx: CommandContext) => Promise<unknown> | unknown;
+}
+```
+
+`Command` is intentionally untyped on `handler.args` for variance reasons (so heterogeneous
+commands compose into a single array). `defineCommand` enforces strong typing on the input,
+where it matters for autocomplete.
+
+## LLM events
+
+```ts
+type SchemaFlavor = "openApi3" | "jsonSchema7";
+
+interface LLMRequest {
+  messages: Message[];
+  tools: ToolDefinition[];
+  signal?: AbortSignal;
+}
+
+type LLMStreamEvent =
+  | { type: "text"; delta: string }
+  | { type: "tool_call_start"; id: string; name: string }
+  | { type: "tool_call_args_delta"; id: string; delta: string }
+  | { type: "tool_call_end"; id: string }
+  | { type: "done"; finishReason: "stop" | "tool_calls" | "length" | "error" }
+  | { type: "error"; error: Error };
+
+interface LLMProvider {
+  readonly id: string;
+  readonly schemaFlavor?: SchemaFlavor;
+  stream(req: LLMRequest): AsyncIterable<LLMStreamEvent>;
+}
+```
+
+## Agent events
+
+```ts
+type AgentEvent =
+  | { type: "text"; delta: string }
+  | { type: "tool_call"; call: ToolCall }
+  | { type: "tool_result"; result: ToolResultMessage }
+  | { type: "message"; message: Message }
+  | { type: "done"; reason: "stop" | "max_steps" | "error" }
+  | { type: "error"; error: Error };
+
+interface AgentRunInput {
+  messages: Message[];
+  context?: CommandContext;
+  signal?: AbortSignal;
+  maxSteps?: number;
+}
+
+interface AgentConfig {
+  llm: LLMProvider;
+  commands: readonly Command[];
+  systemPrompt?: string;
+  maxSteps?: number;
+}
+```
+
+## Storage
+
+```ts
+interface StorageAdapter {
+  load(sessionId: string): Promise<Message[] | null>;
+  save(sessionId: string, messages: Message[]): Promise<void>;
+  clear(sessionId: string): Promise<void>;
+}
+```
+
+## Errors
+
+```ts
+class WispError extends Error {
+  readonly code: string;
+  readonly hint?: string;
+}
+
+class CommandValidationError extends WispError {} // surfaced as tool result
+class CommandNotFoundError    extends WispError {} // thrown
+class LLMProviderError         extends WispError {} // thrown
+class MaxStepsExceededError    extends WispError {} // emitted as error event
+```

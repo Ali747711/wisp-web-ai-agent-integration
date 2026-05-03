@@ -1,0 +1,35 @@
+{
+  "name": "@wisp/core",
+  "version": "0.0.0",
+  "description": "wisp core — framework-agnostic agent orchestrator, commands, and LLM adapters",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "peerDependencies": {
+    "zod": "^3.22.0"
+  },
+  "dependencies": {
+    "zod-to-json-schema": "^3.22.0"
+  },
+  "devDependencies": {
+    "zod": "^3.22.0"
+  }
+}

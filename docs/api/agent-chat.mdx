@@ -1,0 +1,118 @@
+---
+title: AgentChat
+description: "Composable chat panel — use as the bubble's content or stand-alone in your layout."
+---
+
+```tsx
+import { AgentChat } from "@wisp/react";
+```
+
+`<AgentChat>` is a Radix-style composable. With no children, it renders a sensible default
+layout (header + messages + input + error banner). With children, you compose your own.
+
+## Default layout
+
+```tsx
+<AgentChat />
+```
+
+Equivalent to:
+
+```tsx
+<AgentChat>
+  <AgentChat.Header>Ask AI</AgentChat.Header>
+  <AgentChat.Messages />
+  <AgentChat.Input />
+</AgentChat>
+```
+
+## Standalone usage (not inside a bubble)
+
+```tsx
+<div className="my-sidebar">
+  <AgentChat>
+    <AgentChat.Header>Support</AgentChat.Header>
+    <AgentChat.Messages />
+    <AgentChat.Input placeholder="Ask anything..." />
+  </AgentChat>
+</div>
+```
+
+## Subcomponents
+
+### `<AgentChat.Header>`
+
+```tsx
+<AgentChat.Header onClose={() => setOpen(false)}>
+  My Custom Title
+</AgentChat.Header>
+```
+
+| Prop | Type | Notes |
+|---|---|---|
+| `children` | `ReactNode` | Header content. Defaults to `"Ask AI"`. |
+| `onClose` | `() => void` | If set, renders an X button. |
+| `className` | `string` | Applied to the header element. |
+
+### `<AgentChat.Messages>`
+
+```tsx
+<AgentChat.Messages
+  renderMessage={(msg, i) => <CustomBubble key={i} message={msg} />}
+/>
+```
+
+| Prop | Type | Notes |
+|---|---|---|
+| `renderMessage` | `(msg, index) => ReactNode` | Override per-message rendering. |
+| `className` | `string` | Applied to the scroll container. |
+
+The component auto-scrolls to bottom whenever messages change. While `useChat().isStreaming`
+is true, it appends a tentative bubble showing `streamingText` with a blinking cursor.
+
+### `<AgentChat.Input>`
+
+```tsx
+<AgentChat.Input
+  placeholder="Type a message..."
+  onSubmit={(text) => analytics.track("agent_message_sent", { text })}
+/>
+```
+
+| Prop | Type | Notes |
+|---|---|---|
+| `placeholder` | `string` | Defaults to `"Ask anything..."`. |
+| `onSubmit` | `(text: string) => void` | Called *before* the message is sent. |
+| `className` | `string` | Applied to the form element. |
+
+Keyboard:
+
+- `Enter` → send
+- `Shift+Enter` → newline
+- Send button is disabled while streaming or input is empty.
+
+## Custom message rendering
+
+```tsx
+function MyMessage({ message }: { message: Message }) {
+  if (message.role === "tool") {
+    return (
+      <details className="tool-card">
+        <summary>{(message as any).name} called</summary>
+        <pre>{JSON.stringify(message.result, null, 2)}</pre>
+      </details>
+    );
+  }
+  if (message.role === "assistant" && "toolCalls" in message) {
+    return null; // hide; the tool result row tells the story
+  }
+  return <div className={`bubble ${message.role}`}>{(message as any).content}</div>;
+}
+
+<AgentChat.Messages renderMessage={(m, i) => <MyMessage key={i} message={m} />} />
+```
+
+## Headless / no AgentChat at all
+
+Build entirely on `useChat` if you need full control. `<AgentChat>` is a thin wrapper —
+there's no hidden state.
